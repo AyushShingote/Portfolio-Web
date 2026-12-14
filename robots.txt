@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Update with your final Vercel deployment URL
+Sitemap: https://ayushshingote.vercel.app/sitemap.xml
