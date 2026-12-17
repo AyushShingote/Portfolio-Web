@@ -5,13 +5,35 @@
 (function () {
   'use strict';
 
-  // EmailJS Configuration Placeholder (Connect when ready for live Gmail delivery)
+  // EmailJS Configuration
   const EMAILJS_CONFIG = {
-    enabled: false,
-    serviceId: 'YOUR_EMAILJS_SERVICE_ID',
-    templateId: 'YOUR_EMAILJS_TEMPLATE_ID',
-    publicKey: 'YOUR_EMAILJS_PUBLIC_KEY'
+    serviceId: 'service_2ux2rwg',
+    templateId: 'template_cpd412v',
+    publicKey: 'r5SEaWXsQG-rW4aGp'
   };
+
+  let emailJsInitialized = false;
+  function initEmailJS() {
+    if (emailJsInitialized) return true;
+    if (window.emailjs && typeof window.emailjs.init === 'function') {
+      try {
+        window.emailjs.init({
+          publicKey: EMAILJS_CONFIG.publicKey
+        });
+        emailJsInitialized = true;
+        return true;
+      } catch (initError) {
+        console.error('[Contact] EmailJS initialization error:', {
+          error: initError,
+          status: initError && initError.status,
+          text: initError && initError.text
+        });
+        return false;
+      }
+    }
+    return false;
+  }
+  initEmailJS();
 
   /* ------------------------------------------------------------------------
      1. THEME TOGGLE & PERSISTENCE (DARK DEFAULT)
@@ -354,49 +376,113 @@
     }
   }
 
+  function getDiagnosticHint(err) {
+    if (!err) return 'Unknown error.';
+    const status = err.status;
+    const text = String(err.text || err.message || '').toLowerCase();
+
+    if (!window.emailjs) {
+      return 'EmailJS SDK not loaded (check CDN script tag, ad blocker, or network).';
+    }
+    if (status === 0 || text.includes('network') || text.includes('failed to fetch')) {
+      return 'Network error or request blocked while reaching EmailJS API.';
+    }
+    if (status === 400) {
+      if (text.includes('public key') || text.includes('user id')) {
+        return 'Invalid Public Key configuration.';
+      }
+      if (text.includes('service')) {
+        return 'Incorrect Service ID or email service configuration.';
+      }
+      if (text.includes('template')) {
+        return 'Incorrect Template ID or template variable mismatch.';
+      }
+      return 'Bad request (check Public Key, Service ID, Template ID, and Gmail service scopes).';
+    }
+    if (status === 401 || status === 403) {
+      return 'Unauthorized or blocked by EmailJS account/domain restrictions (verify Vercel origin allowlist).';
+    }
+    if (status === 412) {
+      return 'Email service precondition failed (reconnect Gmail service and grant send permission in EmailJS).';
+    }
+    if (status === 429) {
+      return 'EmailJS rate limit or monthly quota reached.';
+    }
+    return 'Check EmailJS service connection, template settings, and account status.';
+  }
+
+  function logContactError(context, err) {
+    console.error(`[Contact] ${context}`, {
+      error: err,
+      status: err && typeof err.status !== 'undefined' ? err.status : null,
+      text: err && (err.text || err.message) ? (err.text || err.message) : null,
+      hint: getDiagnosticHint(err)
+    });
+  }
+
   if (contactForm) {
+    const honeypotInput = document.getElementById('contact-company');
+    let isSending = false;
+
     contactForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (isSending || (submitBtn && submitBtn.disabled)) return;
       if (formFeedback) formFeedback.hidden = true;
 
-      // Spam honeypot check
-      const honeypot = contactForm.querySelector('input[name="_gotcha"]');
-      if (honeypot && honeypot.value.trim() !== '') {
+      // Honeypot spam protection: never send if filled
+      if (honeypotInput && honeypotInput.value.trim() !== '') {
         return;
       }
 
-      const allValid = Object.keys(fields).every((key) => validateField(key));
+      const allValid = Object.keys(fields)
+        .map((key) => validateField(key))
+        .every(Boolean);
       if (!allValid) {
         showFeedback('error', 'Please review the highlighted fields before continuing.');
         return;
       }
 
+      if (!initEmailJS() || !window.emailjs || typeof window.emailjs.sendForm !== 'function') {
+        logContactError('EmailJS SDK is unavailable or failed to initialize.', new Error('SDK not loaded'));
+        showFeedback(
+          'error',
+          'Unable to connect to the messaging service right now. Please try again later or email ayushshingote7@gmail.com.'
+        );
+        return;
+      }
+
+      isSending = true;
       setSubmitting(true);
 
-      // Brief simulated transition while EmailJS is not yet connected
-      await new Promise((resolve) => setTimeout(resolve, 550));
-
-      if (EMAILJS_CONFIG.enabled && window.emailjs) {
-        try {
-          await window.emailjs.sendForm(
-            EMAILJS_CONFIG.serviceId,
-            EMAILJS_CONFIG.templateId,
-            contactForm,
-            EMAILJS_CONFIG.publicKey
-          );
-          showFeedback('success', 'Thank you! Your message has been delivered to Ayush.');
-          contactForm.reset();
-        } catch (err) {
-          showFeedback('error', 'Something went wrong while sending your message. Please try again.');
-        } finally {
-          setSubmitting(false);
-        }
-      } else {
-        setSubmitting(false);
-        showFeedback(
-          'success',
-          'Thank you for your message! Direct form delivery is currently being finalized — please reach me directly at ayushshingote7@gmail.com in the meantime.'
+      try {
+        const response = await window.emailjs.sendForm(
+          EMAILJS_CONFIG.serviceId,
+          EMAILJS_CONFIG.templateId,
+          contactForm,
+          {
+            publicKey: EMAILJS_CONFIG.publicKey
+          }
         );
+
+        if (!response || response.status < 200 || response.status >= 300) {
+          throw response || new Error('EmailJS returned a non-success response.');
+        }
+
+        showFeedback('success', 'Thank you! Your message has been sent successfully. I will get back to you soon.');
+        contactForm.reset();
+        Object.keys(fields).forEach((key) => {
+          if (fields[key].error) fields[key].error.textContent = '';
+          if (fields[key].input) fields[key].input.classList.remove('is-invalid');
+        });
+      } catch (err) {
+        logContactError('EmailJS sendForm failed.', err);
+        showFeedback(
+          'error',
+          'Unable to send your message right now. Please try again in a moment or email ayushshingote7@gmail.com.'
+        );
+      } finally {
+        isSending = false;
+        setSubmitting(false);
       }
     });
   }
